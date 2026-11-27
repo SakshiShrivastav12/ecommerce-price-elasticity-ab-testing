@@ -42,7 +42,7 @@ Using **`N = 993,972` cleaned retail transactions** (from `1,067,371` raw record
 
 | Order Quantity Skewness & Regime Shift | Gauss-Markov & Cook's Distance Diagnostics |
 | :---: | :---: |
-| ![Distribution EDA](vaisuals/figures/01_distribution_and_regime_eda.png) | ![Gauss-Markov Diagnostics](visuals/figures/05_gauss_markov_diagnostics.png) |
+| ![Distribution EDA](visuals/figures/01_distribution_and_regime_eda.png) | ![Gauss-Markov Diagnostics](visuals/figures/05_gauss_markov_diagnostics.png) |
 
 ---
 
