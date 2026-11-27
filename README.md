@@ -34,15 +34,15 @@ Using **`N = 993,972` cleaned retail transactions** (from `1,067,371` raw record
 
 | Product-Level Price Elasticity (Forest Plot) | Causal Regression Discontinuity (£2.00 Cutoff) |
 | :---: | :---: |
-| ![Price Elasticity Forest](reports/figures/04_product_price_elasticity_forest.png) | ![Regression Discontinuity](reports/figures/06_regression_discontinuity_cutoff.png) |
+| ![Price Elasticity Forest](visuals/figures/04_product_price_elasticity_forest.png) | ![Regression Discontinuity](visuals/figures/06_regression_discontinuity_cutoff.png) |
 
 | Bootstrap Distribution of Promotional Lift | Pre-Experiment A/B Power Curve |
 | :---: | :---: |
-| ![Bootstrap Lift](reports/figures/03_bootstrap_lift_distribution.png) | ![Power Analysis](reports/figures/02_ab_power_analysis_curve.png) |
+| ![Bootstrap Lift](visuals/figures/03_bootstrap_lift_distribution.png) | ![Power Analysis](visuals/figures/02_ab_power_analysis_curve.png) |
 
 | Order Quantity Skewness & Regime Shift | Gauss-Markov & Cook's Distance Diagnostics |
 | :---: | :---: |
-| ![Distribution EDA](reports/figures/01_distribution_and_regime_eda.png) | ![Gauss-Markov Diagnostics](reports/figures/05_gauss_markov_diagnostics.png) |
+| ![Distribution EDA](vaisuals/figures/01_distribution_and_regime_eda.png) | ![Gauss-Markov Diagnostics](visuals/figures/05_gauss_markov_diagnostics.png) |
 
 ---
 
