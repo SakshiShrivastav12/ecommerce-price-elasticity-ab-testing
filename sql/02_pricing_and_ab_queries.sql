@@ -1,14 +1,18 @@
 -- ============================================================================
--- E-COMMERCE PRICE ELASTICITY & A/B TESTING ANALYTICAL QUERIES
--- Source Table: `retail_transactions` (loaded from cleaned Online Retail II)
+-- E-COMMERCE PRICE ELASTICITY & EXPERIMENTATION ANALYTICAL QUERIES
+-- Target dialect: SQLite 3.31+
+-- Schema Alignment: Runs directly against `retail_transactions`, `products`,
+-- and `customers` defined in `01_ecommerce_schema.sql` (except Query 1, which
+-- audits the raw staging table `raw_retail` prior to warehouse loading).
 -- ============================================================================
 
+
 -- ============================================================================
--- SECTION 1: BASIC SQL QUERIES (Audits, Filtering, Joins & Aggregations)
+-- SECTION 1: SQL QUERIES (Audits, Filtering, Joins & Aggregations)
 -- ============================================================================
 
--- QUERY 1 (Basic): Data Hygiene & Anomaly Audit
--- Counts valid retail rows vs. cancelled invoices ('C%'), non-positive prices, and fee codes
+-- QUERY 1: Data Hygiene & Anomaly Audit
+-- Note: Runs on the raw staging table `raw_retail` before loading into `01_ecommerce_schema.sql`
 SELECT 
     COUNT(*) AS total_raw_rows,
     SUM(CASE WHEN Invoice LIKE 'C%' THEN 1 ELSE 0 END) AS cancelled_invoices,
@@ -16,105 +20,129 @@ SELECT
     SUM(CASE WHEN StockCode IN ('POST', 'DOT', 'M', 'BANK CHARGES', 'AMAZONFEE', 'CRUK') THEN 1 ELSE 0 END) AS non_product_fees
 FROM raw_retail;
 
--- QUERY 2 (Basic): Top Revenue-Generating Geographic Markets
+-- QUERY 2: Top Revenue-Generating Geographic Markets
 SELECT 
-    Country,
-    COUNT(DISTINCT Invoice) AS total_orders,
-    COUNT(DISTINCT "Customer ID") AS unique_customers,
-    ROUND(SUM(Quantity * Price), 2) AS total_revenue,
-    ROUND(AVG(Quantity * Price), 2) AS avg_line_revenue
-FROM retail_transactions
-GROUP BY Country
-HAVING COUNT(DISTINCT Invoice) >= 50
+    COALESCE(c.country, 'Unknown') AS country,
+    COUNT(DISTINCT t.invoice_no) AS total_orders,
+    COUNT(DISTINCT t.customer_id) AS unique_customers,
+    ROUND(SUM(t.line_revenue), 2) AS total_revenue,
+    ROUND(AVG(t.line_revenue), 2) AS avg_line_revenue
+FROM retail_transactions t
+LEFT JOIN customers c ON t.customer_id = c.customer_id
+GROUP BY COALESCE(c.country, 'Unknown')
+HAVING COUNT(DISTINCT t.invoice_no) >= 50
 ORDER BY total_revenue DESC;
 
--- QUERY 3 (Basic): Candidate SKU Selection for Elasticity Modeling
--- Filters products with >= 150 transactions and >= 15% dynamic price spread
+-- QUERY 3: Candidate SKU Selection for Elasticity Modeling
+-- Filters products with >= 150 transactions and >= 15% dynamic price spread.
+-- Note: Min/max price spread can be sensitive to single outlier prices or quantity-tier discounts.
 SELECT 
-    StockCode,
-    MAX(Description) AS product_description,
+    t.stock_code,
+    MAX(p.description) AS product_description,
     COUNT(*) AS txn_count,
-    ROUND(MIN(Price), 2) AS min_price,
-    ROUND(AVG(Price), 2) AS mean_price,
-    ROUND(MAX(Price), 2) AS max_price,
-    ROUND(((MAX(Price) - MIN(Price)) / NULLIF(MIN(Price), 0)) * 100, 1) AS price_spread_pct
-FROM retail_transactions
-GROUP BY StockCode
+    ROUND(MIN(t.unit_price), 2) AS min_price,
+    ROUND(AVG(t.unit_price), 2) AS mean_price,
+    ROUND(MAX(t.unit_price), 2) AS max_price,
+    ROUND(((MAX(t.unit_price) - MIN(t.unit_price)) / NULLIF(MIN(t.unit_price), 0)) * 100, 1) AS price_spread_pct
+FROM retail_transactions t
+INNER JOIN products p ON t.stock_code = p.stock_code
+GROUP BY t.stock_code
 HAVING COUNT(*) >= 150 
-   AND ((MAX(Price) - MIN(Price)) / MIN(Price)) >= 0.15
+   AND ((MAX(t.unit_price) - MIN(t.unit_price)) / NULLIF(MIN(t.unit_price), 0)) >= 0.15
 ORDER BY txn_count DESC
 LIMIT 25;
 
 
 -- ============================================================================
--- SECTION 2: INTERMEDIATE SQL QUERIES (CTEs, Cohort Tagging & Basket Metrics)
+-- SECTION 2: SQL QUERIES (CTEs, Regime Tagging & Basket Metrics)
 -- ============================================================================
 
--- QUERY 4 (Intermediate): A/B Promotional Regime Classification (>=10% Discount vs. Regular)
--- Compares each transaction's unit price against the product's historical average price
+-- QUERY 4: Observational Price-Regime Comparison (<=90% of Mean vs. Regular)
+-- Note: These are observational price regimes, not randomized A/B test groups; full-sample
+-- AVG(unit_price) uses future observations (look-ahead) and can be pulled by right-skewed prices.
 WITH product_price_benchmark AS (
     SELECT 
-        StockCode,
-        AVG(Price) AS baseline_price
+        stock_code,
+        AVG(unit_price) AS baseline_price
     FROM retail_transactions
-    GROUP BY StockCode
+    GROUP BY stock_code
 )
 SELECT 
     CASE 
-        WHEN t.Price <= 0.90 * b.baseline_price THEN 'Treatment: Discounted (>=10% Off)'
-        ELSE 'Control: Regular Price'
-    END AS ab_group,
+        WHEN t.unit_price <= 0.90 * b.baseline_price THEN 'Below-Mean Price (<=90%)'
+        ELSE 'At/Above 90% of Mean'
+    END AS price_regime,
     COUNT(*) AS sample_size_n,
-    ROUND(AVG(t.Quantity), 2) AS mean_order_qty,
-    ROUND(AVG(t.Price), 2) AS mean_unit_price,
-    ROUND(AVG(t.Quantity * t.Price), 2) AS mean_line_revenue
+    ROUND(AVG(t.quantity), 2) AS mean_order_qty,
+    ROUND(AVG(t.unit_price), 2) AS mean_unit_price,
+    ROUND(AVG(t.line_revenue), 2) AS mean_line_revenue
 FROM retail_transactions t
-INNER JOIN product_price_benchmark b ON t.StockCode = b.StockCode
-GROUP BY ab_group;
+INNER JOIN product_price_benchmark b ON t.stock_code = b.stock_code
+GROUP BY price_regime;
 
--- QUERY 5 (Intermediate): Order-Level Basket Size & Discount Penetration
+-- QUERY 5: Order-Level Basket Size & Below-Mean Price Penetration
 WITH tagged_lines AS (
     SELECT 
-        t.Invoice,
-        t.Quantity,
-        t.Price,
-        t.Quantity * t.Price AS line_rev,
-        CASE WHEN t.Price <= 0.90 * AVG(t.Price) OVER (PARTITION BY t.StockCode) THEN 1 ELSE 0 END AS is_discounted
+        t.invoice_no,
+        t.quantity,
+        t.unit_price,
+        t.line_revenue AS line_rev,
+        CASE 
+            WHEN t.unit_price <= 0.90 * AVG(t.unit_price) OVER (PARTITION BY t.stock_code) 
+            THEN 1 ELSE 0 
+        END AS is_lower_price
     FROM retail_transactions t
+),
+invoice_level AS (
+    SELECT 
+        invoice_no,
+        MAX(is_lower_price) AS has_lower_price,
+        SUM(quantity) AS basket_units,
+        SUM(line_rev) AS basket_revenue
+    FROM tagged_lines
+    GROUP BY invoice_no
 )
 SELECT 
-    CASE WHEN MAX(is_discounted) = 1 THEN 'Basket With Discounted Item' ELSE 'Full-Price Basket' END AS basket_type,
-    COUNT(DISTINCT Invoice) AS total_baskets,
+    CASE 
+        WHEN has_lower_price = 1 THEN 'Basket With Below-Mean Price Item' 
+        ELSE 'Regular-Price Basket' 
+    END AS basket_type,
+    COUNT(*) AS total_baskets,
     ROUND(AVG(basket_units), 2) AS avg_units_per_order,
     ROUND(AVG(basket_revenue), 2) AS avg_order_value
-FROM (
-    SELECT Invoice, MAX(is_discounted) AS is_discounted, SUM(Quantity) AS basket_units, SUM(line_rev) AS basket_revenue
-    FROM tagged_lines
-    GROUP BY Invoice
-) sub
-GROUP BY basket_type;
+FROM invoice_level
+GROUP BY has_lower_price;
 
 
 -- ============================================================================
--- SECTION 3: ADVANCED SQL QUERIES (Window Functions, LAG, Deciles & Panel Prep)
+-- SECTION 3: SQL QUERIES (Window Functions, LAG, Deciles & Panel Prep)
 -- ============================================================================
 
--- QUERY 6 (Advanced): Price-Change Event Detection via LAG() Window Function
--- Tracks exact timestamps when a SKU's price dropped or increased between consecutive orders
+-- QUERY 6: Price-Change Event Detection via LAG() Window Function
+-- Note: Online Retail II timestamps are truncated to the minute, so invoice_no and line_id
+-- serve as deterministic tie-breakers. Consecutive jumps often reflect wholesale vs. retail buyers
+-- rather than a store-wide price reset.
 WITH ordered_prices AS (
     SELECT 
-        StockCode,
-        InvoiceDate,
-        Price AS current_price,
-        Quantity AS current_qty,
-        LAG(Price) OVER (PARTITION BY StockCode ORDER BY InvoiceDate) AS prev_price,
-        LAG(Quantity) OVER (PARTITION BY StockCode ORDER BY InvoiceDate) AS prev_qty
+        stock_code,
+        invoice_no,
+        invoice_date,
+        unit_price AS current_price,
+        quantity AS current_qty,
+        LAG(unit_price) OVER (
+            PARTITION BY stock_code 
+            ORDER BY invoice_date, invoice_no, line_id
+        ) AS prev_price,
+        LAG(quantity) OVER (
+            PARTITION BY stock_code 
+            ORDER BY invoice_date, invoice_no, line_id
+        ) AS prev_qty
     FROM retail_transactions
-    WHERE StockCode = '85123A' -- Top flagship SKU
+    WHERE stock_code = '85123A' -- Top flagship SKU
 )
 SELECT 
-    StockCode,
-    InvoiceDate,
+    stock_code,
+    invoice_date,
     prev_price,
     current_price,
     ROUND(((current_price - prev_price) / NULLIF(prev_price, 0)) * 100, 1) AS price_change_pct,
@@ -123,64 +151,82 @@ SELECT
 FROM ordered_prices
 WHERE prev_price IS NOT NULL 
   AND ABS(current_price - prev_price) >= 0.25
-ORDER BY InvoiceDate
+ORDER BY invoice_date, invoice_no
 LIMIT 30;
 
--- QUERY 7 (Advanced): Price-Tier Decile Elasticity Curve via NTILE(10)
--- Buckets transactions into 10 relative price deciles to inspect non-linear demand curvature
+-- QUERY 7: Price-Tier Decile Elasticity Curve via NTILE(10)
+-- Buckets transactions into 10 relative price deciles to inspect non-linear demand curvature.
+-- Note: NTILE(10) splits tied relative prices arbitrarily across adjacent decile boundaries.
 WITH price_ratios AS (
     SELECT 
-        StockCode,
-        Quantity,
-        Price,
-        Price / NULLIF(AVG(Price) OVER (PARTITION BY StockCode), 0) AS relative_price_index
+        stock_code,
+        quantity,
+        line_revenue,
+        unit_price / NULLIF(AVG(unit_price) OVER (PARTITION BY stock_code), 0) AS relative_price_index
     FROM retail_transactions
 ),
 deciles AS (
     SELECT 
         NTILE(10) OVER (ORDER BY relative_price_index) AS price_decile,
         relative_price_index,
-        Quantity,
-        Quantity * Price AS revenue
+        quantity,
+        line_revenue
     FROM price_ratios
 )
 SELECT 
     price_decile,
     COUNT(*) AS observations,
     ROUND(AVG(relative_price_index), 3) AS avg_relative_price,
-    ROUND(AVG(Quantity), 2) AS avg_quantity_demanded,
-    ROUND(AVG(revenue), 2) AS avg_line_revenue
+    ROUND(AVG(quantity), 2) AS avg_quantity_demanded,
+    ROUND(AVG(line_revenue), 2) AS avg_line_revenue
 FROM deciles
 GROUP BY price_decile
 ORDER BY price_decile;
 
--- QUERY 8 (Advanced): Weekly Product-Level Econometric Panel Extraction
--- Builds the exact longitudinal panel dataset exported to Notebook 3 for Log-Log OLS
-WITH eligible_skus AS (
-    SELECT StockCode
+-- QUERY 8: Weekly Product-Level Econometric Panel Extraction
+-- Notes on panel construction:
+--   1. Aggregates by ISO Monday week-start date (`date(invoice_date, 'weekday 1', '-7 days')`)
+--      and filters out boundary partial weeks with < 7 days of store activity.
+--   2. Zero-sale weeks are excluded (`HAVING weekly_qty > 0`), so `ROWS BETWEEN 3 PRECEDING`
+--      averages the last 4 active sales weeks rather than 4 strict calendar weeks.
+--   3. `avg_price` is unweighted across orders (quantity-weighted `weekly_rev / weekly_qty`
+--      introduces ratio-correlation bias when regressed directly against `weekly_qty`).
+WITH date_bounds AS (
+    SELECT 
+        date(MIN(invoice_date), 'weekday 1', '-7 days') AS min_week_start,
+        date(MAX(invoice_date), 'weekday 1', '-7 days') AS max_week_start
     FROM retail_transactions
-    GROUP BY StockCode
+),
+eligible_skus AS (
+    SELECT stock_code
+    FROM retail_transactions
+    GROUP BY stock_code
     HAVING COUNT(*) >= 150 
-       AND ((MAX(Price) - MIN(Price)) / MIN(Price)) >= 0.15
+       AND ((MAX(unit_price) - MIN(unit_price)) / NULLIF(MIN(unit_price), 0)) >= 0.15
 )
 SELECT 
-    t.StockCode,
-    strftime('%Y-%W', t.InvoiceDate) AS year_week,
-    CAST(strftime('%m', t.InvoiceDate) AS INTEGER) AS month,
-    SUM(t.Quantity) AS weekly_qty,
-    ROUND(AVG(t.Price), 4) AS avg_price,
-    ROUND(SUM(t.Quantity * t.Price), 2) AS weekly_rev,
-    COUNT(DISTINCT t.Invoice) AS order_count,
-    ROUND(AVG(SUM(t.Quantity)) OVER (
-        PARTITION BY t.StockCode 
-        ORDER BY strftime('%Y-%W', t.InvoiceDate) 
+    t.stock_code,
+    date(t.invoice_date, 'weekday 1', '-7 days') AS week_start,
+    strftime('%Y-%W', t.invoice_date) AS year_week,
+    MIN(CAST(strftime('%m', t.invoice_date) AS INTEGER)) AS month,
+    SUM(t.quantity) AS weekly_qty,
+    ROUND(AVG(t.unit_price), 4) AS avg_price,
+    ROUND(SUM(t.line_revenue) / NULLIF(SUM(t.quantity), 0), 4) AS qty_weighted_price,
+    ROUND(SUM(t.line_revenue), 2) AS weekly_rev,
+    COUNT(DISTINCT t.invoice_no) AS order_count,
+    ROUND(AVG(SUM(t.quantity)) OVER (
+        PARTITION BY t.stock_code 
+        ORDER BY date(t.invoice_date, 'weekday 1', '-7 days')
         ROWS BETWEEN 3 PRECEDING AND CURRENT ROW
-    ), 2) AS rolling_4w_avg_qty
+    ), 2) AS rolling_4_active_w_avg_qty
 FROM retail_transactions t
-INNER JOIN eligible_skus e ON t.StockCode = e.StockCode
-GROUP BY t.StockCode, year_week
+INNER JOIN eligible_skus e ON t.stock_code = e.stock_code
+CROSS JOIN date_bounds b
+WHERE date(t.invoice_date, 'weekday 1', '-7 days') > b.min_week_start
+  AND date(t.invoice_date, 'weekday 1', '-7 days') < b.max_week_start
+GROUP BY t.stock_code, week_start, year_week
 HAVING weekly_qty > 0 AND avg_price > 0
-ORDER BY t.StockCode, year_week;
+ORDER BY t.stock_code, week_start;
 
 
 -- ============================================================================
@@ -190,61 +236,65 @@ ORDER BY t.StockCode, year_week;
 -- QUERY 9 (Causal / RD Prep): Psychological Price Cutoff Window (£1.50 to £2.50)
 -- Extracts transactions around the £2.00 threshold to test discontinuous demand drops
 SELECT 
-    Invoice,
-    StockCode,
-    InvoiceDate,
-    Price AS unit_price,
-    Quantity AS order_quantity,
-    ROUND(Price - 2.00, 4) AS centered_price,
+    invoice_no,
+    stock_code,
+    invoice_date,
+    unit_price,
+    quantity AS order_quantity,
+    ROUND(unit_price - 2.00, 4) AS centered_price,
     CASE 
-        WHEN Price >= 2.00 THEN 'Above Cutoff (>= £2.00)'
+        WHEN unit_price >= 2.00 THEN 'Above Cutoff (>= £2.00)'
         ELSE 'Below Cutoff (< £2.00)'
     END AS rd_treatment_band
 FROM retail_transactions
-WHERE Price BETWEEN 1.50 AND 2.50
-ORDER BY Price;
+WHERE unit_price BETWEEN 1.50 AND 2.50
+ORDER BY unit_price;
 
 
 -- QUERY 10 (Econometric Control Variable): Weekly Store-Wide Price Index
 -- Computes a weekly relative price index across all active SKUs to control for macro/seasonal pricing shifts
 WITH sku_baselines AS (
     SELECT 
-        StockCode,
-        AVG(Price) AS sku_mean_price
+        stock_code,
+        AVG(unit_price) AS sku_mean_price
     FROM retail_transactions
-    GROUP BY StockCode
+    GROUP BY stock_code
 )
 SELECT 
-    strftime('%Y-%W', t.InvoiceDate) AS year_week,
-    COUNT(DISTINCT t.StockCode) AS active_skus,
-    ROUND(AVG(t.Price / NULLIF(b.sku_mean_price, 0)), 4) AS store_price_index,
-    ROUND(SUM(t.Quantity * t.Price), 2) AS total_weekly_revenue
+    date(t.invoice_date, 'weekday 1', '-7 days') AS week_start,
+    strftime('%Y-%W', t.invoice_date) AS year_week,
+    COUNT(DISTINCT t.stock_code) AS active_skus,
+    ROUND(AVG(t.unit_price / NULLIF(b.sku_mean_price, 0)), 4) AS store_price_index,
+    ROUND(SUM(t.line_revenue), 2) AS total_weekly_revenue
 FROM retail_transactions t
-INNER JOIN sku_baselines b ON t.StockCode = b.StockCode
-GROUP BY year_week
-ORDER BY year_week;
+INNER JOIN sku_baselines b ON t.stock_code = b.stock_code
+GROUP BY week_start, year_week
+ORDER BY week_start;
 
 
 -- QUERY 11 (Customer Segmentation): Discount Sensitivity by Buyer Tier (B2C vs. B2B)
 -- Separates occasional retail buyers from repeat bulk buyers to prevent wholesale distortion in A/B tests
 WITH customer_stats AS (
     SELECT 
-        "Customer ID" AS customer_id,
-        COUNT(DISTINCT Invoice) AS total_orders,
-        SUM(Quantity) AS total_units,
-        AVG(Quantity) AS avg_line_qty
+        customer_id,
+        COUNT(DISTINCT invoice_no) AS total_orders,
+        SUM(quantity) AS total_units,
+        AVG(quantity) AS avg_line_qty
     FROM retail_transactions
-    WHERE "Customer ID" IS NOT NULL
-    GROUP BY "Customer ID"
+    WHERE customer_id IS NOT NULL
+    GROUP BY customer_id
 ),
 tagged_txns AS (
     SELECT 
-        t."Customer ID" AS customer_id,
-        t.Quantity,
-        t.Price,
-        CASE WHEN t.Price <= 0.90 * AVG(t.Price) OVER (PARTITION BY t.StockCode) THEN 1 ELSE 0 END AS is_discounted
+        t.customer_id,
+        t.quantity,
+        t.unit_price,
+        CASE 
+            WHEN t.unit_price <= 0.90 * AVG(t.unit_price) OVER (PARTITION BY t.stock_code) 
+            THEN 1 ELSE 0 
+        END AS is_lower_price
     FROM retail_transactions t
-    WHERE t."Customer ID" IS NOT NULL
+    WHERE t.customer_id IS NOT NULL
 )
 SELECT 
     CASE 
@@ -252,30 +302,32 @@ SELECT
         ELSE 'Standard Retail Buyer'
     END AS buyer_segment,
     COUNT(DISTINCT t.customer_id) AS unique_customers,
-    ROUND(AVG(t.is_discounted) * 100, 2) AS discount_adoption_rate_pct,
-    ROUND(AVG(CASE WHEN t.is_discounted = 1 THEN t.Quantity END), 2) AS avg_qty_discounted,
-    ROUND(AVG(CASE WHEN t.is_discounted = 0 THEN t.Quantity END), 2) AS avg_qty_regular
+    ROUND(AVG(t.is_lower_price) * 100, 2) AS below_mean_price_rate_pct,
+    ROUND(AVG(CASE WHEN t.is_lower_price = 1 THEN t.quantity END), 2) AS avg_qty_below_mean_price,
+    ROUND(AVG(CASE WHEN t.is_lower_price = 0 THEN t.quantity END), 2) AS avg_qty_regular_price
 FROM tagged_txns t
 INNER JOIN customer_stats c ON t.customer_id = c.customer_id
 GROUP BY buyer_segment;
 
 
--- QUERY 12 (Pre-Experiment Power Analysis Input): Baseline Group Means & Pooled Variance
--- Extracts exact sample counts, means, and variances required for statsmodels TTestIndPower
+-- QUERY 12 (Pre-Experiment Power Analysis Input): Baseline Group Means & Population Variance
+-- Extracts sample counts, means, and population variance (divide by N) for statsmodels TTestIndPower.
+-- Note: Compute unbiased sample variance (ddof=1) directly in pandas to avoid floating-point rounding drift.
 WITH regime_tagged AS (
     SELECT 
-        Quantity,
+        quantity,
         CASE 
-            WHEN Price <= 0.90 * AVG(Price) OVER (PARTITION BY StockCode) THEN 'Discounted'
-            ELSE 'Regular'
+            WHEN unit_price <= 0.90 * AVG(unit_price) OVER (PARTITION BY stock_code) 
+            THEN 'Below-Mean Price (<=90%)'
+            ELSE 'At/Above 90% of Mean'
         END AS pricing_regime
     FROM retail_transactions
 )
 SELECT 
     pricing_regime,
     COUNT(*) AS n_observations,
-    ROUND(AVG(Quantity), 4) AS sample_mean,
-    ROUND(AVG(Quantity * Quantity) - AVG(Quantity) * AVG(Quantity), 4) AS sample_variance,
-    ROUND(SQRT(AVG(Quantity * Quantity) - AVG(Quantity) * AVG(Quantity)), 4) AS sample_std_dev
+    ROUND(AVG(quantity), 4) AS sample_mean,
+    ROUND(AVG(quantity * quantity) - AVG(quantity) * AVG(quantity), 4) AS pop_variance,
+    ROUND(SQRT(AVG(quantity * quantity) - AVG(quantity) * AVG(quantity)), 4) AS pop_std_dev
 FROM regime_tagged
 GROUP BY pricing_regime;

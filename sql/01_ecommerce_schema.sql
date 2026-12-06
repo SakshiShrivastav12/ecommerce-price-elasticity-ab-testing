@@ -1,6 +1,6 @@
 -- ============================================================================
--- E-COMMERCE PRICING & A/B TESTING RELATIONAL WAREHOUSE SCHEMA
--- Compatible with SQLite 3.25+ (PRAGMA foreign_keys = ON), PostgreSQL & MySQL
+-- E-COMMERCE PRICING & EXPERIMENTATION RELATIONAL WAREHOUSE SCHEMA
+-- Target dialect: SQLite 3.31+ (requires PRAGMA foreign_keys = ON and STORED generated columns)
 -- ============================================================================
 
 PRAGMA foreign_keys = ON;
