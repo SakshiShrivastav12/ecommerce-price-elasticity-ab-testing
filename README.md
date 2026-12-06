@@ -47,16 +47,16 @@ This project investigates four questions:
 |---|---|
 | Dataset | Online Retail II (UCI Machine Learning Repository) |
 | Raw records | 1,067,371 rows (8 columns) |
-| Cleaning applied | Removed cancellations (`C%`), `Quantity <= 0` or `Price <= 0`, selected fee codes (`POST`, `DOT`, `M`, `BANK CHARGES`, `AMAZONFEE`, `CRUK`), exact duplicates, and the **top 1% of line-item quantities** (`q99 = [add value]`) |
+| Cleaning applied | Removed cancellations (`C%`), `Quantity <= 0` or `Price <= 0`, selected fee codes (`POST`, `DOT`, `M`, `BANK CHARGES`, `AMAZONFEE`, `CRUK`), exact duplicates, and the **top 1% of line-item quantities** (`q99 = [108]`) |
 | Cleaned records | 993,972 line items (9 columns) |
 | Panel eligibility | SKUs with ≥ 150 transactions and ≥ 15% min–max price spread |
 | Panel frequency | Weekly SKU aggregates (`strftime('%Y-%W')`, active selling weeks only) |
-| Panel size | `[add SKU-week row count]` rows across `[add unique SKU count]` SKUs |
+| Panel size | `[121,063]` rows across `[1768]` SKUs |
 
 ### Data source
 
 - **UCI Online Retail II:** Chen, D. (2019). *Online Retail II* [Dataset]. UCI
-  Machine Learning Repository. — [add exact download URL and access date].
+  Machine Learning Repository. — [Source for UCI Online Retail II](https://www.kaggle.com/datasets/mashlyn/online-retail-ii-uci).
 
 ### Important dataset context
 
@@ -194,8 +194,7 @@ Across the **initial 15 SKUs** (104 active weeks each, `HC3` SEs):
 - **Unadjusted £2.00 threshold (`£1.50–£2.50` window, `HC3`, no SKU FE):**
   Mean line-item quantity is **−2.10 units** lower at/above £2.00 (`p < 0.001`).
   **Not interpreted as a causal RD effect:** prices are discrete and chosen by
-  the retailer, different SKUs appear on each side of £2.00, and customer types
-  may differ across the cutoff. *Within-SKU check: `[update after rerun]`.*
+  the retailer, only *317* SKUs appear on each side of £2.00, (`1,368` below vs. `1,066` at/above), and missing `Customer ID` jumps by **−14.1 pp** (`p < 0.001`) across the cutoff. *Within-SKU check (317 overlapping SKUs, `n = 91,017`, SKU-clustered):* Raw quantity shift becomes statistically insignificant (`−4.89 units`, 95% CI `[−9.86, +0.08]`, `p = 0.0536`), while `ln(Quantity)` estimates (`−0.353` log-pts at `±£0.50`, `p = 0.0120`) reverse sign to **`+1.594` log-pts** at `±£0.15` (`p < 0.001`) and **`+0.854` log-pts** at `±£0.25` (`p < 0.001`), confirming severe bandwidth and composition instability.
 
 ---
 
