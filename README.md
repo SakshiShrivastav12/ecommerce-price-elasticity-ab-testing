@@ -167,7 +167,7 @@ for heavy-tailed variance.*
 | Specification | `ln_price` coef | 95% CI | SE type | R² | Note |
 |---|---:|---|---|---:|---|
 | Pooled FE (with `ln_orders`, `C(month)`) | −1.164 | `[−1.183, −1.145]` | HC3 | 0.820 | Controls for `ln_orders` (blocks order-count margin); ignores within-SKU serial correlation |
-| Pooled FE (total qty, no `ln_orders`) | -1.511 | 0.040 | `[-1.590, -1.432]` | < 0.001 | Planned primary specification (SKU & week FE, $n = 121,063$ SKU-weeks across $1,768$ SKUs) |
+| Pooled FE (total qty, no `ln_orders`) | -1.511 | `[-1.590, -1.432]` | 0.040 | < 0.001 | Planned primary specification (SKU & week FE, $n = 121,063$ SKU-weeks across $1,768$ SKUs) |
 
 Across the **initial 15 SKUs** (104 active weeks each, `HC3` SEs):
 
