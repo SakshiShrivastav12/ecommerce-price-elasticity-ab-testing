@@ -147,10 +147,10 @@ clustering requires clustered inference.
 - **Bootstrap 95% CI (initial run):** `[+5.75, +6.20]` units. **Important
   caveat:** the initial code ran 5,000 resamples on a **20,000-row-per-group
   subsample** rather than the full table, and treated line items as independent.
-  *Invoice-cluster full-sample CI: `[update after rerun]`.*
+  *Invoice-cluster full-sample CI: `[+17.36, +18.68]`.*
 - **Baseline caveat:** Flagging **57.8%** of all rows as "discounted" shows that
   extreme high prices inflate SKU means and push ordinary transactions below
-  `0.90 × mean`. *Median-benchmark comparison: `[update after rerun]`.*
+  `0.90 × mean`. *Median-benchmark comparison: `[0.90 x median]`* Across 3,094 SKUs in both regimes, discounted lines still show a +17.25 median within-SKU lift in mean quantity (IQR *+6.84 to +38.58; +15.00* in median qty), with overall quantity rising *6.69 → 24.75* (median *3.0 → 12.0*), price dropping *3.42 → 2.65* (median *2.10 → 1.45*), and line revenue rising *13.52 → 49.39* (median *9.90 → 17.90*).
 
 ### 3. Pre-experiment power analysis (for a future test)
 
@@ -167,7 +167,7 @@ for heavy-tailed variance.*
 | Specification | `ln_price` coef | 95% CI | SE type | R² | Note |
 |---|---:|---|---|---:|---|
 | Pooled FE (with `ln_orders`, `C(month)`) | −1.164 | `[−1.183, −1.145]` | HC3 | 0.820 | Controls for `ln_orders` (blocks order-count margin); ignores within-SKU serial correlation |
-| Pooled FE (total qty, no `ln_orders`) | `[update]` | `[update]` | SKU-clustered | `[update]` | Planned primary specification |
+| Pooled FE (total qty, no `ln_orders`) | -1.511 | 0.040 | `[-1.590, -1.432]` | < 0.001 | Planned primary specification (SKU & week FE, $n = 121,063$ SKU-weeks across $1,768$ SKUs) |
 
 Across the **initial 15 SKUs** (104 active weeks each, `HC3` SEs):
 
@@ -177,9 +177,12 @@ Across the **initial 15 SKUs** (104 active weeks each, `HC3` SEs):
 - **5 SKUs** had 95% CIs crossing `0.0` (`20726`, `20970`, `20728`, `20724`,
   `20723`; `p > 0.05`).
 
-*Caveat: `value_counts().head(15)` broke 104-week ties alphabetically rather
-than ranking by revenue. Revenue-ranked estimates using Newey–West HAC SEs and
-FDR adjustment are part of the pending update.*
+*Caveat: Across the top 15 SKUs ranked by total panel revenue (Newey–West HAC SEs, `maxlags=4`, Benjamini–Hochberg FDR-adjusted `q`-values):
+- **6 SKUs** had 95% CIs strictly below `−1.0` (**Elastic**): `85123A` (`−3.629`), `20685` (`−3.288`), `22423` (`−3.279`), `48138` (`−2.807`), `47566` (`−2.771`), and `21843` (`−2.386`; `q < 0.002` vs. `0`; `85123A`, `20685`, `22423`, and `47566` also maintain `q < 0.05` vs. `−1.0`).
+- **3 SKUs** had negative slopes whose 95% CIs crossed `−1.0`: `22086` (`−1.300`), `20725` (`−1.106`), and `22386` (`−0.852`; `q < 0.05` vs. `0`).
+- **1 SKU** had a 95% CI strictly between `−1.0` and `0.0` (**Inelastic**): `84879` (`−0.272`, `q = 0.0594` vs. `0`, `q < 0.001` vs. `−1.0`).
+- **5 SKUs** had 95% CIs crossing `0.0` (indistinguishable from `0`): `22112` (`−0.264`), `22502` (`−0.188`), `21931` (`−0.102`), `85099B` (`−0.042`), and `79321` (`+0.445`; all `q > 0.60` vs. `0`).
+*
 
 ### 5. Diagnostics and £2.00 price-threshold check (Notebook 04)
 
@@ -198,14 +201,14 @@ FDR adjustment are part of the pending update.*
 
 ## Visuals
 
-| Figure | Description |
-|---|---|
-| `visuals/figures/01_distribution_and_regime_eda.png` | Right-skewed line-item quantity distribution and boxplot by price regime |
-| `visuals/figures/02_ab_power_analysis_curve.png` | Required sample size vs. minimum detectable effect (`d`) |
-| `visuals/figures/03_bootstrap_lift_distribution.png` | Bootstrap distribution of mean quantity difference |
-| `visuals/figures/04_product_price_elasticity_forest.png` | SKU-level elasticity estimates with 95% confidence intervals |
-| `visuals/figures/05_gauss_markov_diagnostics.png` | Residual vs. fitted, normal Q-Q, and influence diagnostics |
-| `visuals/figures/06_regression_discontinuity_cutoff.png` | Exploratory quantity jump around the £2.00 price threshold |
+| Preview | Description |
+| :--- | :--- |
+| ![Distribution and Regime EDA](visuals/figures/01_distribution_and_regime_eda.png) | Right-skewed line-item quantity distribution and boxplot by price regime |
+| ![A/B Power Analysis Curve](visuals/figures/02_ab_power_analysis_curve.png) | Required sample size vs. minimum detectable effect (`d`) |
+| ![Bootstrap Lift Distribution](visuals/figures/03_bootstrap_lift_distribution.png) | Bootstrap distribution of mean quantity difference |
+| ![Product Price Elasticity Forest](visuals/figures/04_product_price_elasticity_forest.png) | SKU-level elasticity estimates with 95% confidence intervals |
+| ![Gauss-Markov Diagnostics](visuals/figures/05_gauss_markov_diagnostics.png) | Residual vs. fitted, normal Q-Q, and influence diagnostics |
+| ![Regression Discontinuity Cutoff](visuals/figures/06_regression_discontinuity_cutoff.png) | Exploratory quantity jump around the £2.00 price threshold |
 
 ---
 
